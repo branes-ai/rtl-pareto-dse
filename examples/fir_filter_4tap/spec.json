@@ -1,0 +1,20 @@
+{
+  "campaign_id": "fir4_asic_demo",
+  "module_name": "fir_filter_4tap",
+  "description": "4-tap symmetric signed 16-bit FIR filter with fixed coefficients [3, 5, 5, 3].",
+  "ports_signature": "module fir_filter_4tap (\n    input  wire               clk,\n    input  wire               rst_n,\n    input  wire               valid_in,\n    input  wire signed [15:0] x_in,\n    output reg  signed [31:0] y_out\n);",
+  "testbench_path": "tb_fir4.v",
+  "target_platform": "asic",
+  "device_or_pdk": "sky130_hd",
+  "available_libraries": ["sky130_fd_sc_lp", "sky130_fd_sc_hd", "sky130_fd_sc_hs"],
+  "voltage_options_v": [0.9, 1.05, 1.2, 1.35],
+  "seed_approaches": [
+    "direct_form",
+    "transposed_form",
+    "csd_shift_add",
+    "booth_radix4",
+    "wallace_tree"
+  ],
+  "latency_cycles_default": 1,
+  "allow_analytical_fallback": true
+}

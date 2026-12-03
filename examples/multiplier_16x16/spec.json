@@ -1,0 +1,23 @@
+{
+  "campaign_id": "mult16_ice40_demo",
+  "module_name": "multiplier_16x16",
+  "description": "Registered unsigned 16x16-bit integer multiplier producing a 32-bit product with valid_in/valid_out handshake.",
+  "ports_signature": "module multiplier_16x16 (\n    input  wire        clk,\n    input  wire        rst_n,\n    input  wire        valid_in,\n    input  wire [15:0] a,\n    input  wire [15:0] b,\n    output reg  [31:0] product,\n    output reg         valid_out\n);",
+  "testbench_path": "tb_multiplier16.v",
+  "target_platform": "fpga",
+  "device_or_pdk": "ice40_up5k",
+  "available_libraries": ["low_power", "standard", "high_speed"],
+  "voltage_options_v": [0.9, 1.05, 1.2, 1.35],
+  "seed_approaches": [
+    "baseline_array",
+    "booth_radix4",
+    "wallace_tree",
+    "dadda_tree",
+    "kogge_stone",
+    "bit_serial",
+    "dsp_hard_mac",
+    "csd_folded"
+  ],
+  "latency_cycles_default": 1,
+  "allow_analytical_fallback": true
+}

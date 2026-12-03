@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RTL Pareto DSE — Interactive PPA Explorer</title>
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b101b;
+      --panel: #131b2e;
+      --panel-2: #19233b;
+      --border: #283554;
+      --text: #e6edf7;
+      --muted: #8ea0c0;
+      --accent: #38bdf8;
+      --pareto: #f59e0b;
+      --good: #22c55e;
+      --bad: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 20px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand { font-weight: 700; font-size: 16px; letter-spacing: 0.3px; display: flex; align-items: center; gap: 10px; }
+    .badge { background: rgba(56,189,248,0.16); color: var(--accent); padding: 3px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; }
+    .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    select, input, button {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 13px;
+    }
+    button { cursor: pointer; }
+    button:hover, button.active { border-color: var(--accent); color: var(--accent); }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+      gap: 10px;
+      padding: 14px 20px 6px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .kpi .label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+    .kpi .val { font-size: 18px; font-weight: 700; margin-top: 4px; }
+    .main-grid {
+      display: grid;
+      grid-template-columns: minmax(480px, 1.35fr) minmax(380px, 1fr);
+      gap: 14px;
+      padding: 10px 20px 20px;
+    }
+    @media (max-width: 1100px) {
+      .main-grid { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .card-header {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .card-title { font-size: 14px; font-weight: 600; }
+    .tab-row { display: flex; gap: 6px; flex-wrap: wrap; }
+    #plot-container { width: 100%; height: 520px; }
+    .inspector-body {
+      padding: 12px 14px;
+      overflow-y: auto;
+      max-height: 760px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .meta-box {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px;
+      font-size: 12px;
+    }
+    .meta-box .k { color: var(--muted); font-size: 11px; }
+    .meta-box .v { font-weight: 600; margin-top: 2px; word-break: break-word; }
+    .pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .pill.pareto { background: rgba(245,158,11,0.2); color: var(--pareto); }
+    .pill.ok { background: rgba(34,197,94,0.18); color: var(--good); }
+    .pill.fail { background: rgba(239,68,68,0.18); color: var(--bad); }
+    .file-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+    pre {
+      background: #080c15;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      font-size: 12px;
+      line-height: 1.45;
+      overflow: auto;
+      max-height: 360px;
+      margin: 0;
+      color: #d6e2ff;
+    }
+    .table-wrap { max-height: 250px; overflow: auto; border-top: 1px solid var(--border); }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 7px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { background: var(--panel-2); position: sticky; top: 0; color: var(--muted); }
+    tr:hover { background: rgba(56,189,248,0.08); cursor: pointer; }
+    tr.selected { background: rgba(56,189,248,0.16); }
+    .link-btn { color: var(--accent); cursor: pointer; text-decoration: underline; background: none; border: none; padding: 0; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>RTL Pareto DSE</span>
+      <span class="badge" id="platform-badge">OSS-CAD-Suite</span>
+    </div>
+    <div class="controls">
+      <label>Campaign:
+        <select id="campaign-select"></select>
+      </label>
+      <input id="filter-arch" type="text" placeholder="Filter approach / arch..." />
+      <label><input type="checkbox" id="pareto-only" /> Pareto Only</label>
+      <label><input type="checkbox" id="show-failed" /> Show Failed</label>
+      <button id="refresh-btn">Refresh</button>
+    </div>
+  </header>
+
+  <section class="kpi-grid" id="kpis"></section>
+
+  <section class="main-grid">
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">PPA Design-Space Explorer (Click any node to inspect assets)</div>
+        <div class="tab-row">
+          <button class="view-btn active" data-view="3d">3D Pareto</button>
+          <button class="view-btn" data-view="el">Energy vs Latency</button>
+          <button class="view-btn" data-view="al">Area vs Latency</button>
+          <button class="view-btn" data-view="ea">Energy vs Area</button>
+          <button class="view-btn" data-view="hv">Hypervolume</button>
+        </div>
+      </div>
+      <div id="plot-container"></div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Run</th>
+              <th>Iter</th>
+              <th>Parent</th>
+              <th>Approach</th>
+              <th>Direction</th>
+              <th>Energy (pJ)</th>
+              <th>Latency (ns)</th>
+              <th>Area</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="runs-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title" id="inspector-title">Asset Inspector — Select a Design Point</div>
+        <div id="inspector-badges"></div>
+      </div>
+      <div class="inspector-body" id="inspector-body">
+        <p style="color: var(--muted); font-size: 13px;">
+          Click any marker in the Pareto frontier plot or row in the exploration table to view its
+          RTL code, synthesis/PnR logs, timing/power reports, exploration knobs, and lineage.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    let currentCampaign = null;
+    let allNodes = [];
+    let historyData = [];
+    let currentView = "3d";
+    let selectedNodeId = null;
+
+    async function fetchJSON(url) {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    }
+
+    async function loadCampaigns() {
+      const list = await fetchJSON("/api/campaigns");
+      const sel = document.getElementById("campaign-select");
+      sel.innerHTML = "";
+      if (!list.length) {
+        document.getElementById("kpis").innerHTML = "<div class='kpi'><div class='label'>Status</div><div class='val'>No campaigns yet</div></div>";
+        return;
+      }
+      for (const c of list) {
+        const opt = document.createElement("option");
+        opt.value = c.campaign_id;
+        opt.textContent = `${c.campaign_id} (${c.module_name} · ${c.verified_runs} runs)`;
+        sel.appendChild(opt);
+      }
+      if (!currentCampaign || !list.some(c => c.campaign_id === currentCampaign)) {
+        currentCampaign = list[0].campaign_id;
+      }
+      sel.value = currentCampaign;
+      await refreshCampaign();
+    }
+
+    async function refreshCampaign() {
+      if (!currentCampaign) return;
+      const [summary, nodes, history] = await Promise.all([
+        fetchJSON(`/api/campaigns/${currentCampaign}/summary`),
+        fetchJSON(`/api/campaigns/${currentCampaign}/nodes`),
+        fetchJSON(`/api/campaigns/${currentCampaign}/history`),
+      ]);
+      allNodes = nodes;
+      historyData = history;
+      document.getElementById("platform-badge").textContent = `${summary.target_platform.toUpperCase()} · ${summary.module_name}`;
+      renderKPIs(summary);
+      renderPlot();
+      renderTable();
+      if (!selectedNodeId && nodes.length) {
+        const firstPareto = nodes.find(n => n.is_pareto) || nodes[0];
+        inspectNode(firstPareto.node_id);
+      } else if (selectedNodeId) {
+        inspectNode(selectedNodeId);
+      }
+    }
+
+    function renderKPIs(s) {
+      const items = [
+        ["Total Runs", s.total_runs],
+        ["Verified", s.verified_runs],
+        ["Failed", s.failed_runs],
+        ["Pareto Frontier", s.pareto_count],
+        ["3D Hypervolume", s.hypervolume_approx.toFixed(4)],
+        ["Best Energy", s.best_energy_pj != null ? `${s.best_energy_pj.toFixed(2)} pJ` : "—"],
+        ["Best Latency", s.best_latency_ns != null ? `${s.best_latency_ns.toFixed(2)} ns` : "—"],
+        ["Best Area", s.best_area != null ? s.best_area.toFixed(1) : "—"],
+      ];
+      document.getElementById("kpis").innerHTML = items.map(([k, v]) =>
+        `<div class="kpi"><div class="label">${k}</div><div class="val">${v}</div></div>`
+      ).join("");
+    }
+
+    function filteredNodes() {
+      const q = document.getElementById("filter-arch").value.trim().toLowerCase();
+      const paretoOnly = document.getElementById("pareto-only").checked;
+      const showFailed = document.getElementById("show-failed").checked;
+      return allNodes.filter(n => {
+        if (!showFailed && n.status !== "verified") return false;
+        if (paretoOnly && !n.is_pareto) return false;
+        if (q && !n.approach_tag.toLowerCase().includes(q) && !n.knobs.architecture.toLowerCase().includes(q)) return false;
+        return true;
+      });
+    }
+
+    function renderPlot() {
+      const container = document.getElementById("plot-container");
+      if (currentView === "hv") {
+        const trace = {
+          x: historyData.map(h => h.iteration),
+          y: historyData.map(h => h.hypervolume),
+          mode: "lines+markers",
+          name: "3D Hypervolume",
+          line: { color: "#38bdf8", width: 2.5 },
+          marker: { size: 5 },
+          customdata: historyData.map(h => h.node_id),
+        };
+        Plotly.newPlot(container, [trace], {
+          paper_bgcolor: "#131b2e",
+          plot_bgcolor: "#0e1525",
+          font: { color: "#e6edf7" },
+          margin: { l: 55, r: 20, t: 20, b: 45 },
+          xaxis: { title: "Iteration", gridcolor: "#22304e" },
+          yaxis: { title: "Normalized 3D Hypervolume", gridcolor: "#22304e" },
+        }, { responsive: true });
+        container.on("plotly_click", d => {
+          const nid = d.points?.[0]?.customdata;
+          if (nid) inspectNode(nid);
+        });
+        return;
+      }
+
+      const nodes = filteredNodes().filter(n => n.metrics);
+      const pareto = nodes.filter(n => n.is_pareto);
+      const dominated = nodes.filter(n => !n.is_pareto);
+
+      const hoverText = n =>
+        `<b>${n.node_id}</b> (iter ${n.iteration})<br>` +
+        `Approach: ${n.approach_tag}<br>` +
+        `Arch: ${n.knobs.architecture} | Enc: ${n.knobs.encoding}<br>` +
+        `Corner: ${n.knobs.library_corner} @ ${n.knobs.voltage_v}V<br>` +
+        `Energy: ${n.metrics.energy_pj.toFixed(3)} pJ<br>` +
+        `Latency: ${n.metrics.latency_ns.toFixed(3)} ns<br>` +
+        `Area: ${n.metrics.area.toFixed(1)}`;
+
+      if (currentView === "3d") {
+        const mkTrace = (arr, name, color, size, symbol) => ({
+          type: "scatter3d",
+          mode: "markers",
+          name,
+          x: arr.map(n => n.metrics.energy_pj),
+          y: arr.map(n => n.metrics.latency_ns),
+          z: arr.map(n => n.metrics.area),
+          text: arr.map(hoverText),
+          hoverinfo: "text",
+          customdata: arr.map(n => n.node_id),
+          marker: { color, size, symbol, line: { width: 1, color: "#0b101b" } },
+        });
+        Plotly.newPlot(container, [
+          mkTrace(dominated, "Explored (Dominated)", "#38bdf8", 4.5, "circle"),
+          mkTrace(pareto, "Pareto Frontier", "#f59e0b", 7.5, "diamond"),
+        ], {
+          paper_bgcolor: "#131b2e",
+          font: { color: "#e6edf7" },
+          margin: { l: 0, r: 0, t: 10, b: 0 },
+          legend: { x: 0.02, y: 0.98 },
+          scene: {
+            bgcolor: "#0e1525",
+            xaxis: { title: "Energy (pJ)", gridcolor: "#22304e" },
+            yaxis: { title: "Latency (ns)", gridcolor: "#22304e" },
+            zaxis: { title: "Area", gridcolor: "#22304e" },
+          },
+        }, { responsive: true });
+      } else {
+        const axesMap = {
+          el: ["energy_pj", "Energy (pJ)", "latency_ns", "Latency (ns)"],
+          al: ["area", "Area", "latency_ns", "Latency (ns)"],
+          ea: ["energy_pj", "Energy (pJ)", "area", "Area"],
+        };
+        const [xk, xl, yk, yl] = axesMap[currentView];
+        const sortedPareto = [...pareto].sort((a, b) => a.metrics[xk] - b.metrics[xk]);
+        const domTrace = {
+          type: "scatter",
+          mode: "markers",
+          name: "Dominated",
+          x: dominated.map(n => n.metrics[xk]),
+          y: dominated.map(n => n.metrics[yk]),
+          text: dominated.map(hoverText),
+          hoverinfo: "text",
+          customdata: dominated.map(n => n.node_id),
+          marker: { color: "#38bdf8", size: 7, opacity: 0.7 },
+        };
+        const parTrace = {
+          type: "scatter",
+          mode: "lines+markers",
+          name: "Pareto Frontier",
+          x: sortedPareto.map(n => n.metrics[xk]),
+          y: sortedPareto.map(n => n.metrics[yk]),
+          text: sortedPareto.map(hoverText),
+          hoverinfo: "text",
+          customdata: sortedPareto.map(n => n.node_id),
+          line: { color: "#f59e0b", width: 2, dash: "dot" },
+          marker: { color: "#f59e0b", size: 10, symbol: "diamond" },
+        };
+        Plotly.newPlot(container, [domTrace, parTrace], {
+          paper_bgcolor: "#131b2e",
+          plot_bgcolor: "#0e1525",
+          font: { color: "#e6edf7" },
+          margin: { l: 60, r: 20, t: 20, b: 50 },
+          xaxis: { title: xl, gridcolor: "#22304e" },
+          yaxis: { title: yl, gridcolor: "#22304e" },
+        }, { responsive: true });
+      }
+
+      container.on("plotly_click", d => {
+        const nid = d.points?.[0]?.customdata;
+        if (nid) inspectNode(nid);
+      });
+    }
+
+    function renderTable() {
+      const tbody = document.getElementById("runs-tbody");
+      const rows = filteredNodes();
+      tbody.innerHTML = rows.map(n => {
+        const m = n.metrics;
+        const cls = n.node_id === selectedNodeId ? "selected" : "";
+        const pill = n.is_pareto ? `<span class="pill pareto">PARETO</span>`
+          : (n.status === "verified" ? `<span class="pill ok">verified</span>` : `<span class="pill fail">${n.status}</span>`);
+        return `<tr class="${cls}" onclick="inspectNode('${n.node_id}')">
+          <td><b>${n.node_id}</b></td>
+          <td>${n.iteration}</td>
+          <td>${n.parent_id || "root"}</td>
+          <td>${n.approach_tag}</td>
+          <td>${n.direction}</td>
+          <td>${m ? m.energy_pj.toFixed(3) : "—"}</td>
+          <td>${m ? m.latency_ns.toFixed(3) : "—"}</td>
+          <td>${m ? m.area.toFixed(1) : "—"}</td>
+          <td>${pill}</td>
+        </tr>`;
+      }).join("");
+    }
+
+    async function inspectNode(nodeId) {
+      selectedNodeId = nodeId;
+      renderTable();
+      const detail = await fetchJSON(`/api/campaigns/${currentCampaign}/nodes/${nodeId}`);
+      const n = detail.node;
+      const files = detail.files || [];
+      const m = n.metrics;
+
+      document.getElementById("inspector-title").textContent = `${n.node_id} · ${n.approach_tag}`;
+      document.getElementById("inspector-badges").innerHTML =
+        (n.is_pareto ? `<span class="pill pareto">PARETO OPTIMAL</span> ` : "") +
+        `<span class="pill ${n.status === "verified" ? "ok" : "fail"}">${n.status}</span>`;
+
+      const parentLink = n.parent_id
+        ? `<button class="link-btn" onclick="inspectNode('${n.parent_id}')">${n.parent_id}</button>`
+        : "root";
+      const children = allNodes.filter(c => c.parent_id === n.node_id);
+      const childLinks = children.length
+        ? children.map(c => `<button class="link-btn" onclick="inspectNode('${c.node_id}')">${c.node_id}</button>`).join(", ")
+        : "none";
+
+      const defaultFile = files.includes("rtl.v") ? "rtl.v" : (files[0] || "");
+      const fileButtons = files.map(f =>
+        `<button class="file-btn ${f === defaultFile ? "active" : ""}" onclick="loadAssetFile('${n.node_id}', '${f}', this)">${f}</button>`
+      ).join("");
+
+      document.getElementById("inspector-body").innerHTML = `
+        <div class="meta-grid">
+          <div class="meta-box"><div class="k">Energy</div><div class="v">${m ? m.energy_pj.toFixed(4) + " pJ" : "—"}</div></div>
+          <div class="meta-box"><div class="k">Latency</div><div class="v">${m ? m.latency_ns.toFixed(4) + " ns (" + m.cycles + " cyc)" : "—"}</div></div>
+          <div class="meta-box"><div class="k">Area</div><div class="v">${m ? m.area.toFixed(2) : "—"}</div></div>
+          <div class="meta-box"><div class="k">Architecture</div><div class="v">${n.knobs.architecture}</div></div>
+          <div class="meta-box"><div class="k">Encoding / Strat</div><div class="v">${n.knobs.encoding} / ${n.knobs.synth_strategy}</div></div>
+          <div class="meta-box"><div class="k">Library / Voltage</div><div class="v">${n.knobs.library_corner} @ ${n.knobs.voltage_v}V</div></div>
+          <div class="meta-box"><div class="k">Parent</div><div class="v">${parentLink}</div></div>
+          <div class="meta-box"><div class="k">Children</div><div class="v">${childLinks}</div></div>
+          <div class="meta-box"><div class="k">Flow Mode</div><div class="v">${m ? m.flow_mode : "—"}</div></div>
+        </div>
+        <div class="meta-box">
+          <div class="k">Hypothesis & Outcome</div>
+          <div class="v" style="font-weight:400; margin-top:4px;">
+            <b>Direction:</b> ${n.direction}<br/>
+            <b>Hypothesis:</b> ${n.hypothesis}<br/>
+            <b>Rationale:</b> ${n.rationale}<br/>
+            <b>Outcome:</b> ${n.outcome_summary}<br/>
+            <b>Asset Directory:</b> <code>${n.run_dir}</code>
+          </div>
+        </div>
+        <div>
+          <div class="file-tabs" id="file-tabs">${fileButtons}</div>
+        </div>
+        <pre id="asset-content">Loading asset...</pre>
+      `;
+      if (defaultFile) {
+        await loadAssetFile(n.node_id, defaultFile, null);
+      }
+    }
+
+    async function loadAssetFile(nodeId, filePath, btnEl) {
+      if (btnEl) {
+        document.querySelectorAll(".file-btn").forEach(b => b.classList.remove("active"));
+        btnEl.classList.add("active");
+      }
+      const res = await fetch(`/api/campaigns/${currentCampaign}/nodes/${nodeId}/files/${filePath}`);
+      document.getElementById("asset-content").textContent = res.ok ? await res.text() : "Unable to load asset.";
+    }
+
+    document.getElementById("campaign-select").addEventListener("change", e => {
+      currentCampaign = e.target.value;
+      selectedNodeId = null;
+      refreshCampaign();
+    });
+    document.getElementById("filter-arch").addEventListener("input", () => { renderPlot(); renderTable(); });
+    document.getElementById("pareto-only").addEventListener("change", () => { renderPlot(); renderTable(); });
+    document.getElementById("show-failed").addEventListener("change", () => { renderPlot(); renderTable(); });
+    document.getElementById("refresh-btn").addEventListener("click", refreshCampaign);
+    document.querySelectorAll(".view-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".view-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        currentView = btn.dataset.view;
+        renderPlot();
+      });
+    });
+
+    loadCampaigns();
+  </script>
+</body>
+</html>
