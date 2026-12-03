@@ -10,22 +10,26 @@ from rtl_pareto.models import DesignKnobs, DesignSpec, PPADirection
 
 
 def test_agy_cli_client_unwraps_json_output(monkeypatch):
-    inner = json.dumps(
+    inner_dict = {
+        "approach_tag": "booth_radix4_test",
+        "hypothesis": "Cuts latency.",
+        "rationale": "Radix-4 Booth partial products.",
+        "knobs": {"architecture": "booth_radix4", "voltage_v": 1.1},
+        "rtl_code": "module m; endmodule",
+    }
+    outer = json.dumps(
         {
-            "approach_tag": "booth_radix4_test",
-            "hypothesis": "Cuts latency.",
-            "rationale": "Radix-4 Booth partial products.",
-            "knobs": {"architecture": "booth_radix4", "voltage_v": 1.1},
-            "rtl_code": "module m; endmodule",
+            "conversation_id": "abc",
+            "status": "SUCCESS",
+            "response": json.dumps(inner_dict),
+            "structured_output": inner_dict,
         }
     )
-    outer = json.dumps({"session_id": "abc", "result": inner})
 
     captured: dict = {}
 
     def _fake_run(cmd, **kwargs):
         captured["cmd"] = cmd
-        captured["input"] = kwargs.get("input")
         return SimpleNamespace(returncode=0, stdout=outer, stderr="")
 
     monkeypatch.setattr("rtl_pareto.llm.client.subprocess.run", _fake_run)
@@ -41,7 +45,10 @@ def test_agy_cli_client_unwraps_json_output(monkeypatch):
     assert prop.approach_tag == "booth_radix4_test"
     assert prop.knobs.voltage_v == 1.1
     assert "module m;" in prop.rtl_code
-    assert captured["input"] == "HELLO_PROMPT"
+    p_idx = captured["cmd"].index("-p")
+    assert "HELLO_PROMPT" in captured["cmd"][p_idx + 1]
+    assert "--json-schema" in captured["cmd"]
+    assert "--disable-slash-commands" in captured["cmd"]
     assert "--model" in captured["cmd"] and "gemini-2.5-pro" in captured["cmd"]
 
 

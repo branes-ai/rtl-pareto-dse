@@ -7,7 +7,9 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from abc import ABC, abstractmethod
+from pathlib import Path
 
 import httpx
 from pydantic import BaseModel, Field
@@ -181,13 +183,69 @@ class OllamaClient(LLMClient):
         return _extract_verilog_block(self._chat(prompt, json_mode=False))
 
 
+def _inlined_proposal_schema() -> dict:
+    """Build a flat JSON Schema (without $defs/$ref) for agy --json-schema."""
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["approach_tag", "hypothesis", "rationale", "knobs", "rtl_code"],
+        "properties": {
+            "approach_tag": {"type": "string"},
+            "hypothesis": {"type": "string"},
+            "rationale": {"type": "string"},
+            "knobs": {
+                "type": "object",
+                "required": [
+                    "architecture",
+                    "encoding",
+                    "pipeline_stages",
+                    "library_corner",
+                    "voltage_v",
+                    "synth_strategy",
+                    "target_freq_mhz",
+                ],
+                "properties": {
+                    "architecture": {"type": "string"},
+                    "encoding": {"type": "string"},
+                    "pipeline_stages": {"type": "integer", "minimum": 1},
+                    "library_corner": {"type": "string"},
+                    "voltage_v": {"type": "number"},
+                    "synth_strategy": {"type": "string"},
+                    "target_freq_mhz": {"type": "number"},
+                    "extra_flags": {"type": "object"},
+                },
+            },
+            "rtl_code": {"type": "string"},
+        },
+    }
+
+
+def _find_agy_executable(agy_path: str | None = None) -> str | None:
+    if agy_path:
+        return agy_path
+    env_p = os.environ.get("AGY_CLI_PATH")
+    if env_p:
+        return env_p
+    found = shutil.which("agy")
+    if found:
+        return found
+    for cand in (
+        Path.home() / "AppData" / "Local" / "agy" / "bin" / "agy.exe",
+        Path.home() / ".gemini" / "bin" / "agy.exe",
+        Path.home() / ".local" / "bin" / "agy",
+    ):
+        if cand.is_file():
+            return str(cand)
+    return None
+
+
 class AgyCLIClient(LLMClient):
     """Google Antigravity CLI (`agy`) provider backed by your Google/Antigravity subscription."""
 
     def __init__(self, model: str | None = None, agy_path: str | None = None, timeout_s: int = 240) -> None:
         self.model = model
         self.timeout_s = timeout_s
-        resolved = agy_path or os.environ.get("AGY_CLI_PATH") or shutil.which("agy")
+        resolved = _find_agy_executable(agy_path)
         if not resolved:
             raise FileNotFoundError(
                 "Antigravity CLI (`agy`) not found on PATH. Install it with:\n"
@@ -196,27 +254,36 @@ class AgyCLIClient(LLMClient):
                 "Then run `agy` once to sign in with your Google Account."
             )
         self.agy_path = resolved
+        self._schema_path = Path(tempfile.gettempdir()) / "rtl_pareto_proposal_schema.json"
+        self._schema_path.write_text(json.dumps(_inlined_proposal_schema(), indent=2), encoding="utf-8")
 
-    def _run_prompt(self, full_prompt: str) -> str:
+    def _run_prompt(self, full_prompt: str, use_schema: bool = True) -> dict | str:
+        prompt_arg = (
+            "Do NOT call any tools or edit any files. Answer directly from the prompt below.\n\n"
+            + full_prompt
+        )
         cmd = [
             self.agy_path,
             "-p",
-            "Follow all instructions in the prompt provided on stdin. Output ONLY the requested content.",
+            prompt_arg,
             "--output-format",
             "json",
-            "--mode",
-            "plan",
+            "--disable-slash-commands",
+            "--print-timeout",
+            f"{self.timeout_s}s",
         ]
+        if use_schema:
+            cmd.extend(["--json-schema", str(self._schema_path)])
         if self.model:
             cmd.extend(["--model", self.model])
 
         proc = subprocess.run(
             cmd,
-            input=full_prompt,
+            input="",
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-            timeout=self.timeout_s,
+            timeout=self.timeout_s + 30,
             check=False,
         )
         if proc.returncode != 0:
@@ -232,16 +299,28 @@ class AgyCLIClient(LLMClient):
             return raw
 
         if isinstance(wrapper, dict):
+            status = wrapper.get("status")
+            if status and status != "SUCCESS":
+                raise RuntimeError(
+                    f"`agy` CLI returned status={status}: {json.dumps(wrapper)[:600]}"
+                )
+            if isinstance(wrapper.get("structured_output"), dict):
+                return wrapper["structured_output"]
             if "rtl_code" in wrapper and "knobs" in wrapper:
-                return raw
-            for key in ("result", "response", "text", "content", "output"):
+                return wrapper
+            for key in ("response", "result", "text", "content", "output"):
                 val = wrapper.get(key)
                 if isinstance(val, str) and val.strip():
                     return val
         return raw
 
     def propose_design(self, spec, direction, prompt, parent_knobs, avoid_approaches, iteration) -> LLMProposal:
-        return _parse_proposal_response(self._run_prompt(prompt))
+        out = self._run_prompt(prompt, use_schema=True)
+        if isinstance(out, dict):
+            if "rtl_code" in out and isinstance(out["rtl_code"], str):
+                out["rtl_code"] = _extract_verilog_block(out["rtl_code"])
+            return LLMProposal.model_validate(out)
+        return _parse_proposal_response(out)
 
     def repair_rtl(self, spec: DesignSpec, broken_rtl: str, error_log: str) -> str:
         prompt = (
@@ -250,7 +329,9 @@ class AgyCLIClient(LLMClient):
             f"Error log:\n{error_log[:2000]}\n\nBroken RTL:\n```verilog\n{broken_rtl}\n```\n"
             "Return ONLY the corrected Verilog code inside a ```verilog code block."
         )
-        return _extract_verilog_block(self._run_prompt(prompt))
+        out = self._run_prompt(prompt, use_schema=False)
+        text = json.dumps(out) if isinstance(out, dict) else out
+        return _extract_verilog_block(text)
 
 
 class HeuristicMockClient(LLMClient):
