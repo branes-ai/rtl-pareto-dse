@@ -36,7 +36,7 @@ This file gives Antigravity / Gemini agents immediate context when resuming work
 Do **not** work out of the home drive (`C:\Users\tomtz`); clone onto the data drive (e.g., `D:\dev\rtl-pareto-dse` or `F:\...`) and create a fresh virtual environment there:
 
 ```powershell
-git clone git@github.com:Ravenwater/rtl-pareto-dse.git
+git clone git@github.com:branes-ai/rtl-pareto-dse.git
 cd rtl-pareto-dse
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
