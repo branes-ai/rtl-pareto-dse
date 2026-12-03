@@ -35,7 +35,31 @@ rtl-pareto doctor
 Set `OSS_CAD_SUITE_HOME` (or add `oss-cad-suite/bin` to `PATH`) to enable full `yosys` + `nextpnr` + `icetime` execution.
 
 ### 3. Run an Exploration Campaign (e.g. 200 iterations)
-Using Gemini:
+
+#### Using your Antigravity / Google Subscription (`agy` CLI, no API key needed)
+Install the Antigravity CLI (`agy`) and sign in once via Google OAuth:
+```powershell
+# Windows (PowerShell)
+irm https://antigravity.google/cli/install.ps1 | iex
+agy --version
+agy   # complete browser sign-in, then /exit
+```
+(macOS/Linux: `curl -fsSL https://antigravity.google/cli/install.sh | bash`)
+
+Then run the DSE loop using `--provider agy` (default):
+```bash
+rtl-pareto run --spec examples/multiplier_16x16/spec.json --provider agy --iterations 200
+```
+
+#### Agent-Driven Step-by-Step Mode (`next-prompt` + `eval`)
+To let an Antigravity agent/subagent session drive each iteration directly without `GEMINI_API_KEY`:
+```bash
+rtl-pareto next-prompt --spec examples/multiplier_16x16/spec.json
+rtl-pareto eval --spec examples/multiplier_16x16/spec.json --proposal proposal.json
+```
+
+#### Using Direct API Keys or Local Ollama
+Using Gemini Developer API:
 ```bash
 export GEMINI_API_KEY="your-key"
 rtl-pareto run --spec examples/multiplier_16x16/spec.json --provider gemini --iterations 200
@@ -47,6 +71,7 @@ rtl-pareto run --spec examples/multiplier_16x16/spec.json --provider anthropic -
 ```
 Using local Ollama:
 ```bash
+export OLLAMA_HOST="http://localhost:11434"
 rtl-pareto run --spec examples/multiplier_16x16/spec.json --provider ollama --model qwen2.5-coder:14b --iterations 200
 ```
 Offline dry-run (uses `iverilog` when installed + deterministic heuristic RTL generator):

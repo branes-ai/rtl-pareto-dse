@@ -1,6 +1,7 @@
 """LLM provider clients for RTL generation and repair."""
 
 from rtl_pareto.llm.client import (
+    AgyCLIClient,
     AnthropicClient,
     GeminiClient,
     HeuristicMockClient,
@@ -11,6 +12,7 @@ from rtl_pareto.llm.client import (
 )
 
 __all__ = [
+    "AgyCLIClient",
     "AnthropicClient",
     "GeminiClient",
     "HeuristicMockClient",

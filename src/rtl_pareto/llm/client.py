@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import subprocess
 from abc import ABC, abstractmethod
 
 import httpx
@@ -177,6 +179,78 @@ class OllamaClient(LLMClient):
             f"Error:\n{error_log[:2000]}\n\nRTL:\n```verilog\n{broken_rtl}\n```\nReturn only Verilog."
         )
         return _extract_verilog_block(self._chat(prompt, json_mode=False))
+
+
+class AgyCLIClient(LLMClient):
+    """Google Antigravity CLI (`agy`) provider backed by your Google/Antigravity subscription."""
+
+    def __init__(self, model: str | None = None, agy_path: str | None = None, timeout_s: int = 240) -> None:
+        self.model = model
+        self.timeout_s = timeout_s
+        resolved = agy_path or os.environ.get("AGY_CLI_PATH") or shutil.which("agy")
+        if not resolved:
+            raise FileNotFoundError(
+                "Antigravity CLI (`agy`) not found on PATH. Install it with:\n"
+                "  Windows (PowerShell): irm https://antigravity.google/cli/install.ps1 | iex\n"
+                "  macOS/Linux:          curl -fsSL https://antigravity.google/cli/install.sh | bash\n"
+                "Then run `agy` once to sign in with your Google Account."
+            )
+        self.agy_path = resolved
+
+    def _run_prompt(self, full_prompt: str) -> str:
+        cmd = [
+            self.agy_path,
+            "-p",
+            "Follow all instructions in the prompt provided on stdin. Output ONLY the requested content.",
+            "--output-format",
+            "json",
+            "--mode",
+            "plan",
+        ]
+        if self.model:
+            cmd.extend(["--model", self.model])
+
+        proc = subprocess.run(
+            cmd,
+            input=full_prompt,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=self.timeout_s,
+            check=False,
+        )
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout).strip()[:600]
+            raise RuntimeError(
+                f"`agy` CLI failed (rc={proc.returncode}). Ensure you are signed in (`agy`). Detail: {detail}"
+            )
+
+        raw = proc.stdout.strip()
+        try:
+            wrapper = json.loads(raw)
+        except json.JSONDecodeError:
+            return raw
+
+        if isinstance(wrapper, dict):
+            if "rtl_code" in wrapper and "knobs" in wrapper:
+                return raw
+            for key in ("result", "response", "text", "content", "output"):
+                val = wrapper.get(key)
+                if isinstance(val, str) and val.strip():
+                    return val
+        return raw
+
+    def propose_design(self, spec, direction, prompt, parent_knobs, avoid_approaches, iteration) -> LLMProposal:
+        return _parse_proposal_response(self._run_prompt(prompt))
+
+    def repair_rtl(self, spec: DesignSpec, broken_rtl: str, error_log: str) -> str:
+        prompt = (
+            f"Fix the following Verilog module `{spec.module_name}` so it compiles and passes simulation.\n"
+            f"Preserve exact port signature:\n{spec.ports_signature}\n\n"
+            f"Error log:\n{error_log[:2000]}\n\nBroken RTL:\n```verilog\n{broken_rtl}\n```\n"
+            "Return ONLY the corrected Verilog code inside a ```verilog code block."
+        )
+        return _extract_verilog_block(self._run_prompt(prompt))
 
 
 class HeuristicMockClient(LLMClient):
@@ -396,8 +470,10 @@ endmodule
 
 
 def create_llm_client(provider: str, model: str | None = None) -> LLMClient:
-    """Factory for Gemini, Anthropic Claude, Ollama, or Mock LLM clients."""
+    """Factory for Antigravity CLI (`agy`), Gemini, Anthropic Claude, Ollama, or Mock LLM clients."""
     p = provider.lower().strip()
+    if p in ("agy", "antigravity"):
+        return AgyCLIClient(model=model)
     if p in ("gemini", "google"):
         return GeminiClient(model=model or "gemini-2.5-flash")
     if p in ("anthropic", "claude"):
@@ -406,4 +482,4 @@ def create_llm_client(provider: str, model: str | None = None) -> LLMClient:
         return OllamaClient(model=model or "qwen2.5-coder:14b")
     if p in ("mock", "heuristic"):
         return HeuristicMockClient()
-    raise ValueError(f"Unsupported LLM provider '{provider}'. Choose gemini, anthropic, ollama, or mock.")
+    raise ValueError(f"Unsupported LLM provider '{provider}'. Choose agy, gemini, anthropic, ollama, or mock.")
